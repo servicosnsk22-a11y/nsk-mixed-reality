@@ -1,54 +1,68 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NSK | Mixed Reality POC</title>
-  <style>
-    body {
-      margin: 0;
-      font-family: Arial, sans-serif;
-      background: #f4f4f4;
-      color: #333;
-      text-align: center;
-      padding: 30px;
-    }
-    button {
-      padding: 16px 28px;
-      border: none;
-      border-radius: 8px;
-      background: #d71920;
-      color: white;
-      font-size: 18px;
-      cursor: pointer;
-    }
-    #status { margin: 20px; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NSK | Mixed Reality POC</title>
+
+<style>
+  body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #f4f4f4;
+    color: #333;
+    text-align: center;
+    padding: 30px;
+  }
+
+  button {
+    padding: 16px 28px;
+    border: none;
+    border-radius: 8px;
+    background: #d71920;
+    color: white;
+    font-size: 18px;
+    cursor: pointer;
+  }
+
+  #status {
+    margin: 20px;
+  }
+</style>
 </head>
+
 <body>
 
 <h1>NSK | Mixed Reality</h1>
 <p>Projeto piloto de Melhoria Contínua</p>
+
 <button id="start">INICIAR REALIDADE MISTA</button>
 <p id="status">Aguardando inicialização...</p>
 
 <script type="module">
+
 import * as THREE from
 'https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js';
 
 const status = document.getElementById('status');
 const start = document.getElementById('start');
 
-let renderer, scene, camera, panel, reopen;
-let controller;
+let renderer, scene, camera;
+let panel, reopen, closeButton, reopenButton;
 let session;
 
+const controllers = [];
+const raycaster = new THREE.Raycaster();
+const tempMatrix = new THREE.Matrix4();
+
 function createText(text, size, color = '#333333') {
+
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
   canvas.height = 256;
 
   const ctx = canvas.getContext('2d');
+
   ctx.clearRect(0, 0, 1024, 256);
   ctx.fillStyle = color;
   ctx.font = `bold ${size}px Arial`;
@@ -57,40 +71,135 @@ function createText(text, size, color = '#333333') {
   ctx.fillText(text, 512, 128);
 
   const texture = new THREE.CanvasTexture(canvas);
-  const material = new THREE.MeshBasicMaterial({
-    map: texture,
-    transparent: true,
-    side: THREE.DoubleSide
-  });
 
   return new THREE.Mesh(
     new THREE.PlaneGeometry(1.25, 0.31),
-    material
+    new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    })
   );
 }
 
 function makeButton(label, color) {
+
   const group = new THREE.Group();
 
   const bg = new THREE.Mesh(
     new THREE.PlaneGeometry(0.65, 0.18),
     new THREE.MeshBasicMaterial({
-      color,
+      color: color,
       side: THREE.DoubleSide
     })
   );
 
+  bg.name = 'buttonBackground';
   group.add(bg);
 
   const text = createText(label, 64, '#ffffff');
+
   text.scale.set(0.48, 0.48, 1);
-  text.position.z = 0.005;
+  text.position.z = 0.006;
+
   group.add(text);
 
   return group;
 }
 
+function getButtonHit(controller) {
+
+  tempMatrix.identity().extractRotation(
+    controller.matrixWorld
+  );
+
+  raycaster.ray.origin.setFromMatrixPosition(
+    controller.matrixWorld
+  );
+
+  raycaster.ray.direction
+    .set(0, 0, -1)
+    .applyMatrix4(tempMatrix);
+
+  const target = panel.visible
+    ? closeButton
+    : reopenButton;
+
+  const hits = raycaster.intersectObjects(
+    [target],
+    true
+  );
+
+  return hits.length > 0 ? hits[0] : null;
+}
+
+function handleSelect(controller) {
+
+  const hit = getButtonHit(controller);
+
+  if (!hit) return;
+
+  if (panel.visible) {
+
+    panel.visible = false;
+    reopen.visible = true;
+
+  } else {
+
+    panel.visible = true;
+    reopen.visible = false;
+
+  }
+}
+
+function createController(index) {
+
+  const controller = renderer.xr.getController(index);
+
+  // Laser do controle
+  const points = [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0, -1)
+  ];
+
+  const geometry = new THREE.BufferGeometry()
+    .setFromPoints(points);
+
+  const laser = new THREE.Line(
+    geometry,
+    new THREE.LineBasicMaterial({
+      color: 0xffffff
+    })
+  );
+
+  laser.scale.z = 2;
+  controller.add(laser);
+
+  // Indicador na ponta do laser
+  const pointer = new THREE.Mesh(
+    new THREE.SphereGeometry(0.012, 12, 12),
+    new THREE.MeshBasicMaterial({
+      color: 0xffff00
+    })
+  );
+
+  pointer.position.z = -2;
+  controller.add(pointer);
+
+  controller.userData.laser = laser;
+  controller.userData.pointer = pointer;
+
+  controller.addEventListener('select', () => {
+    handleSelect(controller);
+  });
+
+  scene.add(controller);
+  controllers.push(controller);
+}
+
 function init() {
+
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera();
 
@@ -99,11 +208,16 @@ function init() {
     alpha: true
   });
 
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(
+    window.innerWidth,
+    window.innerHeight
+  );
+
   renderer.xr.enabled = true;
 
   document.body.appendChild(renderer.domElement);
 
+  // Painel principal
   panel = new THREE.Group();
 
   const background = new THREE.Mesh(
@@ -124,8 +238,7 @@ function init() {
     })
   );
 
-  header.position.y = 0.395;
-  header.position.z = 0.005;
+  header.position.set(0, 0.395, 0.005);
   panel.add(header);
 
   const title = createText(
@@ -156,83 +269,103 @@ function init() {
   description.position.set(0, -0.07, 0.012);
   panel.add(description);
 
-  const close = makeButton('FECHAR', '#d71920');
-  close.name = 'close';
-  close.position.set(0, -0.31, 0.02);
-  panel.add(close);
+  closeButton = makeButton('FECHAR', '#d71920');
+  closeButton.position.set(0, -0.31, 0.02);
+  panel.add(closeButton);
 
   panel.position.set(0, 1.5, -1.5);
   scene.add(panel);
 
-  reopen = makeButton('ABRIR PAINEL', '#d71920');
-  reopen.name = 'reopen';
+  // Botão para reabrir
+  reopen = new THREE.Group();
+
+  reopenButton = makeButton(
+    'ABRIR PAINEL',
+    '#d71920'
+  );
+
+  reopen.add(reopenButton);
   reopen.position.set(0, 1.3, -1.5);
   reopen.visible = false;
+
   scene.add(reopen);
 
-  controller = renderer.xr.getController(0);
-  scene.add(controller);
-
-  const raycaster = new THREE.Raycaster();
-  const tempMatrix = new THREE.Matrix4();
-
-  controller.addEventListener('select', () => {
-    tempMatrix.identity().extractRotation(
-      controller.matrixWorld
-    );
-
-    raycaster.ray.origin.setFromMatrixPosition(
-      controller.matrixWorld
-    );
-
-    raycaster.ray.direction
-      .set(0, 0, -1)
-      .applyMatrix4(tempMatrix);
-
-    if (panel.visible) {
-      const hits = raycaster.intersectObjects(
-        panel.children,
-        true
-      );
-
-      if (hits.some(hit => {
-        let obj = hit.object;
-        while (obj && obj !== panel) {
-          if (obj.name === 'close') return true;
-          obj = obj.parent;
-        }
-        return false;
-      })) {
-        panel.visible = false;
-        reopen.visible = true;
-      }
-    } else {
-      const hits = raycaster.intersectObjects(
-        reopen.children,
-        true
-      );
-
-      if (hits.length) {
-        panel.visible = true;
-        reopen.visible = false;
-      }
-    }
-  });
+  // Dois controles do Quest 3
+  createController(0);
+  createController(1);
 
   renderer.setAnimationLoop(() => {
+
+    // Atualiza os lasers e destaques
+    let closeHovered = false;
+    let reopenHovered = false;
+
+    controllers.forEach(controller => {
+
+      const hit = getButtonHit(controller);
+
+      const laser = controller.userData.laser;
+      const pointer = controller.userData.pointer;
+
+      if (hit) {
+
+        laser.material.color.set(0xffff00);
+        laser.scale.z = hit.distance;
+
+        pointer.position.z = -hit.distance;
+        pointer.visible = true;
+
+        if (panel.visible) {
+          closeHovered = true;
+        } else {
+          reopenHovered = true;
+        }
+
+      } else {
+
+        laser.material.color.set(0xffffff);
+        laser.scale.z = 2;
+        pointer.visible = false;
+
+      }
+
+    });
+
+    const closeBg = closeButton.getObjectByName(
+      'buttonBackground'
+    );
+
+    const reopenBg = reopenButton.getObjectByName(
+      'buttonBackground'
+    );
+
+    closeBg.material.color.set(
+      closeHovered ? 0xffaa00 : 0xd71920
+    );
+
+    reopenBg.material.color.set(
+      reopenHovered ? 0xffaa00 : 0xd71920
+    );
+
     renderer.render(scene, camera);
+
   });
+
 }
 
 start.addEventListener('click', async () => {
+
   try {
+
     if (!navigator.xr) {
       status.textContent = 'WebXR não disponível.';
       return;
     }
 
     const supported =
-      await navigator.xr.isSessionSupported('immersive-ar');
+      await navigator.xr.isSessionSupported(
+        'immersive-ar'
+      );
 
     if (!supported) {
       status.textContent =
@@ -251,14 +384,20 @@ start.addEventListener('click', async () => {
 
     await renderer.xr.setSession(session);
 
-    status.textContent = 'Realidade mista iniciada!';
+    status.textContent =
+      'Realidade mista iniciada!';
 
   } catch (error) {
-    status.textContent = 'Erro: ' + error.message;
-    console.error(error);
-  }
-});
-</script>
 
+    status.textContent =
+      'Erro: ' + error.message;
+
+    console.error(error);
+
+  }
+
+});
+
+</script>
 </body>
 </html>
